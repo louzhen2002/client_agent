@@ -29,7 +29,7 @@ from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import add_messages
 from langchain_deepseek import ChatDeepSeek
 
-from client_vector_store import vector_store
+from client_vector_store import get_client_vector
 
 
 model = ChatDeepSeek(model="deepseek-chat")
@@ -43,6 +43,7 @@ def search_docs(query: str)->str:
         retrun:
             - 查询到的文档，以"\\n"分割
     """
+    vector_store = get_client_vector()
     docs = vector_store.similarity_search(query)
 
     return "\n".join(doc.page_content for doc in docs)
@@ -91,10 +92,12 @@ def llm_node(state: ClientAgentState)->ClientAgentState:
     messages = state["messages"]
     model_with_tools = model.bind_tools(tools)
     resp = model_with_tools.invoke(messages)
-    return {
-        "messages": [resp],
-        "final_answer": resp.content
+    new_state = {
+        "messages": [resp]
     }
+    if resp.content:
+        new_state["final_answer"] = resp.content
+    return new_state
 
 
 def toolcall_node(state: ClientAgentState)->ClientAgentState:
@@ -107,9 +110,11 @@ def toolcall_node(state: ClientAgentState)->ClientAgentState:
     
     msgs = []
     for tool in last_ai_message.tool_calls:
-        result = tool_map[tool["name"]].invoke(tool["args"])
-        msgs.append(ToolMessage(result, tool_call_id=tool["id"]))
-
+        try:
+            result = tool_map[tool["name"]].invoke(tool["args"])
+            msgs.append(ToolMessage(result, tool_call_id=tool["id"]))
+        except Exception as e:
+            msgs.append(ToolMessage(f"工具调用失败: {e}", tool_call_id=tool["id"]))
     return{
         "messages": msgs
     }
@@ -142,11 +147,12 @@ client_agent_builder.add_edge("toolcall_node", "llm_node")
 client_agent = client_agent_builder.compile()
 
 query = input("请问有什么能帮到你？\n")
-state = {
+state:ClientAgentState = {
     "messages": [
         SystemMessage("你是这家公司的客服，你接受客户的问询，并尽力解答问题。"),
         HumanMessage(query)
-    ]
+    ],
+    "final_answer": ""
 }
 
 while True:
