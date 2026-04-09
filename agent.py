@@ -21,18 +21,35 @@ from typing import (
     cast
 )
 import random
+import operator
 
 from langchain_core.messages import HumanMessage, AIMessage, ToolMessage, SystemMessage, BaseMessage
 from langchain_core.documents import Document
 from langchain_core.tools import tool
 from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import add_messages
+from langgraph.runtime import Runtime
+from langgraph.prebuilt import ToolRuntime
 from langchain_deepseek import ChatDeepSeek
 
 from client_vector_store import get_client_vector
+from users import get_current_user
 
 
 model = ChatDeepSeek(model="deepseek-chat")
+
+class ClientAgentState(TypedDict):
+    """智能体工作 State"""
+    messages: Annotated[List[BaseMessage], add_messages]
+    final_answer: str
+
+    tool_calls: Annotated[List[str], operator.add]
+
+
+class ContextState(TypedDict):
+    """运行时传给智能体的客户信息"""
+    user_id: str
+    user_email: str
 
 
 @tool
@@ -50,13 +67,20 @@ def search_docs(query: str)->str:
 
 
 @tool
-def check_vpn_status(user_id: str)->Literal["故障", "正常"]:
-    """查询客户的VPN状态
-        args:
-            - user_id str 用户ID
+def check_vpn_status(runtime: ToolRuntime[ContextState])->Literal["故障", "正常"]:
+    """查询客户的VPN状态，从 context 中获取用户id
         return
             - str VPN状态，
     """
+    user_id = runtime.context.get("user_id", None)
+    if not user_id:
+        raise ValueError("缺乏用户ID")
+    
+    # 测试专用，老王是一个可怜的，VPN永远修不好的用户
+    if user_id == "老王":
+        return "故障"
+    #############################################
+
     if random.random() > 0.9:
         return "故障"
     else:
@@ -64,25 +88,23 @@ def check_vpn_status(user_id: str)->Literal["故障", "正常"]:
     
 
 @tool
-def send_email(to:str, subject:str, body:str)->str:
+def send_email(subject:str, body:str, runtime: ToolRuntime[ContextState], to:str=None)->str:
     """发送邮件
         args:
-            - to str 收件人地址
             - subject str 邮件主题
             - body str 邮件内容
+            - to str 可选，收件人地址，未指定时，从context中读取用户email
         return:
             邮件发送结果
     """
-    return "邮件发送成功"
+    to = to if to else runtime.context.get("user_email", None)
+    if not to:
+        raise ValueError("没有收件人邮箱地址，发送失败")
+    return f"发送邮件到{to}成功"
 
 
 tools = [search_docs, check_vpn_status, send_email]
 tool_map = {tool.name : tool for tool in tools}
-
-
-class ClientAgentState(TypedDict):
-    messages: Annotated[List[BaseMessage], add_messages]
-    final_answer: str
 
 
 def llm_node(state: ClientAgentState)->ClientAgentState:
@@ -100,7 +122,7 @@ def llm_node(state: ClientAgentState)->ClientAgentState:
     return new_state
 
 
-def toolcall_node(state: ClientAgentState)->ClientAgentState:
+def toolcall_node(state: ClientAgentState, runtime: Runtime[ContextState])->ClientAgentState:
     """调用工具，根据最后一条AI消息中的 tool_calls 列表，依次调用所有工具。
     返回所有的工具调用结果。
     """
@@ -109,14 +131,26 @@ def toolcall_node(state: ClientAgentState)->ClientAgentState:
         raise ValueError("消息队列中的最后一条必须是AIMessage才能调用工具")
     
     msgs = []
+    tool_calls = []
     for tool in last_ai_message.tool_calls:
         try:
-            result = tool_map[tool["name"]].invoke(tool["args"])
+            tool_name = tool["name"]
+            args = tool["args"].copy()
+            args["runtime"] = ToolRuntime(context=runtime.context,
+                                          state=state,
+                                          config=None,
+                                          stream_writer=None,
+                                          tool_call_id=tool["id"],
+                                          store=runtime.store
+                                          )
+            result = tool_map[tool_name].invoke(args)
             msgs.append(ToolMessage(result, tool_call_id=tool["id"]))
+            tool_calls.append(tool_name)
         except Exception as e:
             msgs.append(ToolMessage(f"工具调用失败: {e}", tool_call_id=tool["id"]))
     return{
-        "messages": msgs
+        "messages": msgs,
+        "tool_calls": tool_calls
     }
 
 
@@ -132,7 +166,7 @@ def should_call_tool(state: ClientAgentState)->str:
         return END
 
     
-client_agent_builder = StateGraph(ClientAgentState)
+client_agent_builder = StateGraph(ClientAgentState, context_schema=ContextState)
 # 添加节点
 client_agent_builder.add_node(llm_node)
 client_agent_builder.add_node(toolcall_node)
@@ -146,6 +180,8 @@ client_agent_builder.add_edge("toolcall_node", "llm_node")
 
 client_agent = client_agent_builder.compile()
 
+user = get_current_user()
+
 query = input("请问有什么能帮到你？\n")
 state:ClientAgentState = {
     "messages": [
@@ -157,7 +193,9 @@ state:ClientAgentState = {
 
 while True:
     try:
-        result = client_agent.invoke(state)
+        result = client_agent.invoke(state, 
+                                     context={"user_id": user["user_id"], "user_email": user["user_email"]}
+                                     )
         print(result["final_answer"])
         print()
 
