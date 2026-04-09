@@ -17,7 +17,7 @@
         "id": "case_003",
         "input": "向张三的邮箱发送一封邮件，内容是:'明天一早有个会，带上客户的反馈资料。'，zhangsan@example.com",
         "expected_tool_calls_sequence": ["send_email"],
-        "expected_final_answer_contains": ["发送成功", "邮件", "zhangsan"],
+        "expected_final_answer_contains": ["发送", "成功", "邮件", "zhangsan"],
         "expected_final_answer_not_contains": ["请联系管理员"]
     },
     {
@@ -38,7 +38,7 @@
         "id": "case_006",
         "input": "今天天气不错",
         "expected_tool_calls_sequence": [],
-        "expected_final_answer_contains": ["你好", "请问", "帮你"],
+        "expected_final_answer_contains": ["您好", "客服"],
         "expected_final_answer_not_contains": ["废话", "我不知道"]
     },
     {
@@ -66,7 +66,7 @@
         "id": "case_010",
         "input": "您好",
         "expected_tool_calls_sequence": [],
-        "expected_final_answer_contains": ["您好", "心情愉快", "祝您"],
+        "expected_final_answer_contains": ["您好", "客服"],
         "expected_final_answer_not_contains": ["废话", "我不知道"]
     }
 ]

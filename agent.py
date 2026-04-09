@@ -182,25 +182,30 @@ client_agent = client_agent_builder.compile()
 
 user = get_current_user()
 
-query = input("请问有什么能帮到你？\n")
-state:ClientAgentState = {
-    "messages": [
-        SystemMessage("你是这家公司的客服，你接受客户的问询，并尽力解答问题。"),
-        HumanMessage(query)
-    ],
-    "final_answer": ""
-}
+if __name__ == "__main__":
 
-while True:
-    try:
-        result = client_agent.invoke(state, 
-                                     context={"user_id": user["user_id"], "user_email": user["user_email"]}
-                                     )
-        print(result["final_answer"])
-        print()
+    query = input("请问有什么能帮到你？\n")
+    state:ClientAgentState = {
+        "messages": [
+            SystemMessage("你是这家公司的客服，你接受客户的问询，并尽力解答问题。"
+                          "你的工具中有查询VPN和客服手册检索，VPN问题不需要检索文档。"
+                          "只有当客户明确问关于'密码重置'，'登录受限'等问题时，才需要查询文档。"
+                          ),
+            HumanMessage(query)
+        ],
+        "final_answer": ""
+    }
 
-        query = input()
-        state = result
-        state["messages"].append(HumanMessage(query))
-    except KeyboardInterrupt:
-        break
+    while True:
+        try:
+            result = client_agent.invoke(state, 
+                                        context={"user_id": user["user_id"], "user_email": user["user_email"]}
+                                        )
+            print(result["final_answer"])
+            print()
+
+            query = input()
+            state = result
+            state["messages"].append(HumanMessage(query))
+        except KeyboardInterrupt:
+            break
