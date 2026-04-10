@@ -5,6 +5,11 @@
 import json
 import sys
 from pathlib import Path
+import os
+
+#os.environ["LANGSMITH_API_KEY"] = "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"
+os.environ["LANGSMITH_TRACING"] = "true"
+os.environ["LANGSMITH_PROJECT"] = "IT_client"
 
 from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
 
@@ -14,8 +19,6 @@ sys.path.append(str(proj_dir))
 
 from agent import client_agent, ContextState, ClientAgentState
 from users import get_current_user
-
-
 
 with open(case_path, "rt", encoding="utf-8") as f:
     cases = json.load(f)

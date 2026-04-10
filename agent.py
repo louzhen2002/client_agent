@@ -78,7 +78,7 @@ def check_vpn_status(runtime: ToolRuntime[ContextState])->Literal["故障", "正
     
     # 测试专用，老王是一个可怜的，VPN永远修不好的用户
     if user_id == "老王":
-        return "故障"
+        raise RuntimeError("人造的出错测试")
     #############################################
 
     if random.random() > 0.9:
