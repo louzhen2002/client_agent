@@ -76,6 +76,10 @@ def check_vpn_status(runtime: ToolRuntime[ContextState])->Literal["故障", "正
     if not user_id:
         raise ValueError("缺乏用户ID")
     
+    # 随机API失败，用于模拟实际场景中一个不好用的API
+    if random.random() < 0.3:
+        raise RuntimeError("随机API系统错误") 
+    
     # 测试专用，老王是一个可怜的，VPN永远修不好的用户
     if user_id == "老王":
         raise RuntimeError("人造的出错测试")
