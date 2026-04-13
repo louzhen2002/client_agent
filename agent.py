@@ -23,6 +23,7 @@ from typing import (
 import random
 import operator
 import logging
+import asyncio
 
 # 初始化日志记录
 logging.basicConfig(filename="log/retry.log",
@@ -64,7 +65,7 @@ class ContextState(TypedDict):
 
 
 @tool
-def search_docs(query: str)->str:
+async def search_docs(query: str)->str:
     """搜索客服手册，寻找与用户问题相关的信息
         args:
             - query str 查询关键字
@@ -72,15 +73,15 @@ def search_docs(query: str)->str:
             - 查询到的文档，以"\\n"分割
     """
     vector_store = get_client_vector()
-    docs = vector_store.similarity_search(query)
+    docs = await vector_store.asimilarity_search(query)
 
     return "\n".join(doc.page_content for doc in docs)
 
 
 @circuit(expected_exception=RuntimeError)
-def check_vpn_status_citcuit(runtime: ToolRuntime[ContextState])->Literal["故障", "正常"]:
+async def check_vpn_status_citcuit(runtime: ToolRuntime[ContextState])->Literal["故障", "正常"]:
     try:
-        return check_vpn_status_retry(runtime)
+        return await check_vpn_status_retry(runtime)
     except RetryError as e:
         logger.warning(f"check_vpn_status 连续三次失败，触发熔断")
         raise
@@ -91,7 +92,7 @@ def check_vpn_status_citcuit(runtime: ToolRuntime[ContextState])->Literal["故�
         wait=wait_exponential(multiplier=2, min=1, max=10),
         before_sleep= lambda retryState: logger.warning(f"check_vpn_status 调用失败：{retryState.outcome.exception}\n重试: {retryState.attempt_number} 次")
 )
-def check_vpn_status_retry(runtime: ToolRuntime[ContextState])->Literal["故障", "正常"]:
+async def check_vpn_status_retry(runtime: ToolRuntime[ContextState])->Literal["故障", "正常"]:
     user_id = runtime.context.get("user_id", None)
     if not user_id:
         raise ValueError("缺乏用户ID")
@@ -112,12 +113,12 @@ def check_vpn_status_retry(runtime: ToolRuntime[ContextState])->Literal["故障"
 
 
 @tool
-def check_vpn_status(runtime: ToolRuntime[ContextState])->Literal["故障", "正常"]:
+async def check_vpn_status(runtime: ToolRuntime[ContextState])->Literal["故障", "正常"]:
     """查询客户的VPN状态，从 context 中获取用户id
         return
             - str VPN状态，
     """
-    return check_vpn_status_citcuit(runtime)
+    return await check_vpn_status_citcuit(runtime)
 
 
 @tool
@@ -140,7 +141,7 @@ tools = [search_docs, check_vpn_status, send_email]
 tool_map = {tool.name : tool for tool in tools}
 
 
-def llm_node(state: ClientAgentState, runtime: Runtime[ContextState])->ClientAgentState:
+async def llm_node(state: ClientAgentState, runtime: Runtime[ContextState])->ClientAgentState:
     """LLM 调用，向LLM传入消息队列。
     返回 [AIMessage]
     """
@@ -151,7 +152,7 @@ def llm_node(state: ClientAgentState, runtime: Runtime[ContextState])->ClientAge
 
     messages = state["messages"]
     model_with_tools = model.bind_tools(tools)
-    resp = model_with_tools.invoke(messages)
+    resp = await model_with_tools.ainvoke(messages)
     new_state = {
         "messages": [resp]
     }
@@ -160,7 +161,7 @@ def llm_node(state: ClientAgentState, runtime: Runtime[ContextState])->ClientAge
     return new_state
 
 
-def toolcall_node(state: ClientAgentState, runtime: Runtime[ContextState])->ClientAgentState:
+async def toolcall_node(state: ClientAgentState, runtime: Runtime[ContextState])->ClientAgentState:
     """调用工具，根据最后一条AI消息中的 tool_calls 列表，依次调用所有工具。
     返回所有的工具调用结果。
     """
@@ -181,7 +182,12 @@ def toolcall_node(state: ClientAgentState, runtime: Runtime[ContextState])->Clie
                                           tool_call_id=tool["id"],
                                           store=runtime.store
                                           )
-            result = tool_map[tool_name].invoke(args)
+            actual_tool = tool_map[tool_name]
+            if hasattr(actual_tool, "ainvoke"):
+                result = await actual_tool.ainvoke(args)
+            else:
+                result = await asyncio.to_thread(actual_tool.invoke, args)
+            #result = tool_map[tool_name].invoke(args)
             msgs.append(ToolMessage(result, tool_call_id=tool["id"]))
             tool_calls.append(tool_name)
         except Exception as e:
@@ -192,7 +198,7 @@ def toolcall_node(state: ClientAgentState, runtime: Runtime[ContextState])->Clie
     }
 
 
-def should_call_tool(state: ClientAgentState)->str:
+async def should_call_tool(state: ClientAgentState)->str:
     """根据当前状态，决定流程是否继续。
     如果消息中包含工具调用，流程继续，调用工具节点。
     否则退出，流程结束。
