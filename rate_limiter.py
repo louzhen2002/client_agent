@@ -71,6 +71,3 @@ class InMemoryRateLimiter:
             return 0
         
         return self.time_window - (time.time() - call_queue[0])
-    
-
-limiter = InMemoryRateLimiter()

@@ -43,9 +43,11 @@ from circuitbreaker import circuit
 
 from client_vector_store import get_client_vector
 from users import get_current_user
+from rate_limiter import InMemoryRateLimiter
 
 
 model = ChatDeepSeek(model="deepseek-chat")
+llm_call_limiter = InMemoryRateLimiter()
 
 class ClientAgentState(TypedDict):
     """智能体工作 State"""
@@ -138,10 +140,15 @@ tools = [search_docs, check_vpn_status, send_email]
 tool_map = {tool.name : tool for tool in tools}
 
 
-def llm_node(state: ClientAgentState)->ClientAgentState:
+def llm_node(state: ClientAgentState, runtime: Runtime[ContextState])->ClientAgentState:
     """LLM 调用，向LLM传入消息队列。
     返回 [AIMessage]
     """
+    # 为LLM node 加入限流功能，一分钟之内只能调用5次
+    user_id = runtime.context["user_id"]
+    if not llm_call_limiter.is_allowed(user_id):
+        raise RuntimeError(f"LLM 调用超出最大限额，请稍后再试")
+
     messages = state["messages"]
     model_with_tools = model.bind_tools(tools)
     resp = model_with_tools.invoke(messages)
