@@ -38,7 +38,8 @@ from langgraph.graph.message import add_messages
 from langgraph.runtime import Runtime
 from langgraph.prebuilt import ToolRuntime
 from langchain_deepseek import ChatDeepSeek
-from tenacity import retry, stop_after_attempt, wait_exponential
+from tenacity import retry, stop_after_attempt, wait_exponential, RetryError
+from circuitbreaker import circuit
 
 from client_vector_store import get_client_vector
 from users import get_current_user
@@ -74,38 +75,48 @@ def search_docs(query: str)->str:
     return "\n".join(doc.page_content for doc in docs)
 
 
+@circuit(expected_exception=RuntimeError)
+def check_vpn_status_citcuit(runtime: ToolRuntime[ContextState])->Literal["故障", "正常"]:
+    try:
+        return check_vpn_status_retry(runtime)
+    except RetryError as e:
+        logger.warning(f"check_vpn_status 连续三次失败，触发熔断")
+        raise
+
+
+@retry(
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(multiplier=2, min=1, max=10),
+        before_sleep= lambda retryState: logger.warning(f"check_vpn_status 调用失败：{retryState.outcome.exception}\n重试: {retryState.attempt_number} 次")
+)
+def check_vpn_status_retry(runtime: ToolRuntime[ContextState])->Literal["故障", "正常"]:
+    user_id = runtime.context.get("user_id", None)
+    if not user_id:
+        raise ValueError("缺乏用户ID")
+    
+    # 随机API失败，用于模拟实际场景中一个不好用的API
+    if random.random() < 0.3:
+        raise RuntimeError("随机API系统错误") 
+    
+    # 测试专用，老王是一个可怜的，VPN永远修不好的用户
+    if user_id == "老王":
+        raise RuntimeError("人造的出错测试")
+    #############################################
+
+    if random.random() > 0.9:
+        return "故障"
+    else:
+        return "正常"
+
+
 @tool
 def check_vpn_status(runtime: ToolRuntime[ContextState])->Literal["故障", "正常"]:
     """查询客户的VPN状态，从 context 中获取用户id
         return
             - str VPN状态，
     """
+    return check_vpn_status_citcuit(runtime)
 
-    @retry(
-            stop=stop_after_attempt(3),
-            wait=wait_exponential(multiplier=2, min=1, max=10),
-            before_sleep= lambda retryState: logger.warning(f"check_vpn_status 调用失败：{retryState.outcome.exception}\n重试: {retryState.attempt_number} 次")
-    )
-    def inner_api(runtime: ToolRuntime[ContextState])->Literal["故障", "正常"]:
-        user_id = runtime.context.get("user_id", None)
-        if not user_id:
-            raise ValueError("缺乏用户ID")
-        
-        # 随机API失败，用于模拟实际场景中一个不好用的API
-        if random.random() < 0.3:
-            raise RuntimeError("随机API系统错误") 
-        
-        # 测试专用，老王是一个可怜的，VPN永远修不好的用户
-        if user_id == "老王":
-            raise RuntimeError("人造的出错测试")
-        #############################################
-
-        if random.random() > 0.9:
-            return "故障"
-        else:
-            return "正常"
-    
-    return inner_api(runtime)
 
 @tool
 def send_email(subject:str, body:str, runtime: ToolRuntime[ContextState], to:str=None)->str:
