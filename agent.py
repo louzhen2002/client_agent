@@ -18,7 +18,8 @@ from typing import (
     Literal, 
     TypedDict, 
     Annotated,
-    cast
+    cast,
+    Union
 )
 import random
 import operator
@@ -113,12 +114,17 @@ async def check_vpn_status_retry(runtime: ToolRuntime[ContextState])->Literal["�
 
 
 @tool
-async def check_vpn_status(runtime: ToolRuntime[ContextState])->Literal["故障", "正常"]:
+async def check_vpn_status(runtime: ToolRuntime[ContextState])->Union[Literal["故障", "正常"], str]:
     """查询客户的VPN状态，从 context 中获取用户id
         return
             - str VPN状态，
     """
-    return await check_vpn_status_citcuit(runtime)
+    try:
+        result = await check_vpn_status_citcuit(runtime)
+    except RetryError as e:
+        return "三次重试依然调用失败，请联系管理员，或稍后再试"
+    
+    return result
 
 
 @tool
@@ -146,11 +152,16 @@ async def llm_node(state: ClientAgentState, runtime: Runtime[ContextState])->Cli
     返回 [AIMessage]
     """
     # 为LLM node 加入限流功能，一分钟之内只能调用5次
+    messages = state["messages"]
+
     user_id = runtime.context["user_id"]
     if not llm_call_limiter.is_allowed(user_id):
-        raise RuntimeError(f"LLM 调用超出最大限额，请稍后再试")
+        return {
+            "messages": [AIMessage("LLM 调用超出最大限额，请稍后再试")],
+            "final_answer": "LLM 调用超出最大限额，请稍后再试"
+        }
+        #raise RuntimeError(f"LLM 调用超出最大限额，请稍后再试")
 
-    messages = state["messages"]
     model_with_tools = model.bind_tools(tools)
     resp = await model_with_tools.ainvoke(messages)
     new_state = {
