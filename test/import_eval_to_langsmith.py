@@ -7,7 +7,6 @@ import sys
 from pathlib import Path
 import os
 
-#os.environ["LANGSMITH_API_KEY"] = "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"
 os.environ["LANGSMITH_TRACING"] = "true"
 os.environ["LANGSMITH_PROJECT"] = "IT_client"
 
